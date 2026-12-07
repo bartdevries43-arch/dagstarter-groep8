@@ -17,6 +17,9 @@ import random
 import html
 
 from kleurplaten_data import PLAATJES
+import extra
+
+extra.GROEP = 8
 
 # Vaste, gehusselde vololgorde zodat elke dag een uniek plaatje krijgt
 # (geen enkel plaatje komt twee keer terug zolang AANTAL_DAGEN <= aantal plaatjes).
@@ -244,18 +247,6 @@ def gen_redactie(rnd, t):
 # ---------------------------------------------------------------------------
 # Wisselblok: tijd / geld / meten / meetkunde / procenten (roteert per dag)
 # ---------------------------------------------------------------------------
-def _wissel_tijd(rnd, t):
-    items = []
-    for _ in range(4):
-        u, m = rnd.randint(0, 23), rnd.choice([0, 5, 10, 15, 20, 30, 40, 45])
-        plus_u, plus_m = rnd.randint(1, 4), rnd.choice([5, 10, 15, 25, 35, 45])
-        totaal = (u * 60 + m + plus_u * 60 + plus_m) % (24 * 60)
-        items.append({
-            "vraag": f"{u:02d}:{m:02d}  →  {plus_u} uur en {plus_m} "
-                     f"minuten later is het",
-            "antwoord": f"{totaal // 60:02d}:{totaal % 60:02d}"})
-    return "Klokrekenen", items
-
 
 def _wissel_geld(rnd, t):
     items = []
@@ -272,25 +263,6 @@ def _wissel_geld(rnd, t):
             items.append({"vraag": f"{euro(a)} + {euro(b)} =",
                           "antwoord": euro(a + b)})
     return "Rekenen met geld", items
-
-
-def _wissel_meten(rnd, t):
-    paren = [
-        ("m", "cm", 100), ("cm", "mm", 10), ("km", "m", 1000),
-        ("kg", "g", 1000), ("l", "ml", 1000), ("dm", "cm", 10),
-    ]
-    items = []
-    for _ in range(4):
-        groot, klein, factor = rnd.choice(paren)
-        waarde = rnd.randint(2, 45)
-        if rnd.random() < 0.5:
-            items.append({"vraag": f"{waarde} {groot} = ______ {klein}",
-                          "antwoord": f"{getal(waarde * factor)} {klein}"})
-        else:
-            veelvoud = waarde * factor
-            items.append({"vraag": f"{getal(veelvoud)} {klein} = ______ {groot}",
-                          "antwoord": f"{waarde} {groot}"})
-    return "Meten en omrekenen", items
 
 
 def _wissel_meetkunde(rnd, t):
@@ -320,19 +292,21 @@ def _wissel_procenten(rnd, t):
 
 
 def gen_wissel(rnd, t, dagnummer):
-    vroeg = [_wissel_tijd, _wissel_geld, _wissel_meten, _wissel_meetkunde]
-    laat = [_wissel_tijd, _wissel_geld, _wissel_meten, _wissel_meetkunde,
-            _wissel_procenten]
+    vroeg = [_wissel_geld, extra.wissel_kalender, extra.wissel_woordsoort,
+             extra.wissel_meten, _wissel_meetkunde]
+    laat = vroeg + [_wissel_procenten]
     pool = vroeg if t < 0.4 else laat
     maker = pool[dagnummer % len(pool)]
-    titel, items = maker(rnd, t)
+    uit = maker(rnd, t)
+    titel, items = uit[0], uit[1]
+    kol = uit[2] if len(uit) > 2 else 1
     gezien = set()
     uniek = []
     for it in items:
         if it["vraag"] not in gezien:
             gezien.add(it["vraag"])
             uniek.append(it)
-    return {"titel": titel, "kolommen": 1, "items": uniek}
+    return {"titel": titel, "kolommen": kol, "items": uniek}
 
 
 # ===========================================================================
@@ -455,49 +429,6 @@ def gen_spelling(rnd, t, dagnummer):
 
 
 # ===========================================================================
-# Technisch lezen (woordenrij, oplopend moeilijker)
-# ===========================================================================
-LEESWOORDEN = [
-    # eenvoudiger (kort, bekend)
-    "vakantie", "computer", "familie", "muziek", "station", "elektrisch",
-    "gitaar", "kalender", "vandaag", "morgen", "schilder", "voetbal",
-    "tijdschrift", "onmiddellijk", "spannend", "grappig", "misschien",
-    "eigenlijk", "natuurlijk", "verschillende", "belangrijk", "gemakkelijk",
-    "ingewikkeld", "opnieuw", "gehoorzaam", "aardbeving", "krantenbezorger",
-    "reddingsboot", "tentoonstelling", "kampeerboerderij", "wereldoorlog",
-    "vergadering", "ochtendgymnastiek", "reclamefilmpje", "wereldbevolking",
-    "hartoperatie", "boormachine", "paradijsvogel", "spaarrekening",
-    "reddingsvest", "voorstelling", "gebeurtenis", "handtekening",
-    "temperatuur", "gereedschap", "verkeersbord", "milieuvriendelijk",
-    "verantwoordelijk", "onafhankelijk", "nieuwsgierig", "geheimzinnig",
-    "aantrekkelijk", "professioneel", "internationaal", "kilometerteller",
-    "voetbalstadion", "ziekenhuisopname", "computerprogramma",
-    "wetenschapper", "elektriciteit", "burgemeester", "gereedschapskist",
-    "verjaardagsfeest", "achtereenvolgens", "onafscheidelijk",
-    "tegenovergestelde", "verantwoordelijkheid", "gebruiksaanwijzing",
-    "vanzelfsprekend", "buitengewoon", "onvoorstelbaar", "grootmoedig",
-    "waarschijnlijk", "geleidelijk", "oorspronkelijk", "middeleeuwen",
-    "beschaving", "uitzonderlijk", "samenwerking", "geschiedenis",
-    "aardrijkskunde", "vermenigvuldigen", "wiskundeproefwerk",
-    "kampioenschap", "trainingskamp", "atletiekvereniging",
-    "zwembadtemperatuur", "voorjaarsvakantie", "herfstvakantie",
-    "sinterklaasfeest", "kerstvakantie", "koningsspelen", "avondvierdaagse",
-]
-
-
-def gen_lezen(rnd, t):
-    """Kies een woordenrij die past bij de moeilijkheidsgraad."""
-    n = len(LEESWOORDEN)
-    # window schuift op met t, zodat latere dagen bij de moeilijker woorden zitten
-    centrum = int(t * (n - 1))
-    laag = max(0, centrum - 14)
-    hoog = min(n, centrum + 14)
-    venster = LEESWOORDEN[laag:hoog]
-    gekozen = rnd.sample(venster, min(20, len(venster)))
-    return {"titel": "Technisch lezen", "woorden": gekozen}
-
-
-# ===========================================================================
 # Kleurplaat-figuren (line-art om in te kleuren, vullen de onderruimte)
 # De tekeningen komen uit kleurplaten_data.py (OpenMoji, CC BY-SA 4.0).
 # ===========================================================================
@@ -538,7 +469,8 @@ def maak_dag(dagnummer):
         "redactie": gen_redactie(rnd, t),
         "wissel": gen_wissel(rnd, t, dagnummer),
         "spelling": gen_spelling(rnd, t, dagnummer),
-        "lezen": gen_lezen(rnd, t),
+        "klok": extra.gen_klok(dagnummer, t),
+        "lezen": extra.gen_lezen(dagnummer),
         "kleurplaat": gen_kleurplaat(dagnummer),
     }
 
@@ -588,6 +520,7 @@ def render_dag(dag, met_antwoord=False):
         render_sommenblok(dag["redactie"], met_antwoord),
         render_sommenblok(dag["wissel"], met_antwoord),
         render_sommenblok(dag["spelling"], met_antwoord),
+        extra.render_klok(dag["klok"], met_antwoord),
     ]
     if not met_antwoord:
         blokken.append(render_kleurhoek(dag))
@@ -734,6 +667,8 @@ ul.items.kol2 .v{min-width:78px;}
 }
 """
 
+CSS += extra.CSS
+
 
 def render_voorblad(titel, ondertitel, uitleg):
     bubbels = ""
@@ -768,7 +703,8 @@ def bouw_document(dagen, met_antwoord, titel, ondertitel):
         voorblad = render_voorblad(
             titel, ondertitel,
             "Elke dag begin je met een korte dagstarter: eerst automatiseren, "
-            "dan hoofdrekenen, redactiesommen, een wisselopdracht en spelling. "
+            "dan hoofdrekenen, redactiesommen, een wisselopdracht, spelling "
+            "en klokkijken. "
             "In de kolom links oefen je technisch lezen. De sterren bovenaan "
             "laten zien hoe pittig de dag is: het wordt steeds een beetje "
             "moeilijker.")
